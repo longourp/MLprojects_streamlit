@@ -9,3 +9,5 @@ opencv-python-headless
 neuralprophet
 ultralytics
 plotly
+openpyxl
+setuptools<81

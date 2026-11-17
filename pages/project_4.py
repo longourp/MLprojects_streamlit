@@ -1,6 +1,5 @@
 import streamlit as st
 from PIL import Image
-import os
 from ultralytics import YOLO
 import hashlib
 import numpy as np
@@ -11,11 +10,16 @@ import sys
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import get_image_path, get_model_path
+from ui import configure_page, page_footer
 
-st.set_page_config(page_title="YOLO - Détection d'Objets", layout="wide")
+configure_page("Détection d'objets", "🎯")
 
 def main():
-    st.title("🎯 Analyse d'image avec YOLOv8")
+    st.title("Détecter des objets dans une image")
+    st.markdown(
+        "Choisissez une image, ajustez le seuil de confiance, puis lancez "
+        "l'analyse. Les images téléversées restent dans cette session."
+    )
 
     # Ajout d'une explication technique concise sur YOLO
     with st.expander("📚 À propos de YOLO"):
@@ -51,6 +55,8 @@ Grâce à ces avancées, YOLOv8 est largement utilisé dans des applications com
                 st.session_state["current_image"] = None
             if "class_counts" not in st.session_state:
                 st.session_state["class_counts"] = {}
+            if "analysis_key" not in st.session_state:
+                st.session_state["analysis_key"] = None
 
             @st.cache_resource
             def load_model():
@@ -106,6 +112,7 @@ Grâce à ces avancées, YOLOv8 est largement utilisé dans des applications com
                     )
                     st.session_state["analyzed_image"] = None
                     st.session_state["class_counts"] = {}
+                    st.session_state["analysis_key"] = None
 
                 if image:
                     image_copy = image.copy()
@@ -119,6 +126,21 @@ Grâce à ces avancées, YOLOv8 est largement utilisé dans des applications com
         with col2:
             st.subheader("🔍 Résultat d'analyse")
             result_container = st.container()
+            confidence_threshold = st.slider(
+                "Seuil de confiance",
+                min_value=0.05,
+                max_value=0.95,
+                value=0.25,
+                step=0.05,
+                help="Augmentez le seuil pour ignorer les détections moins certaines.",
+            )
+            analysis_key = (
+                f"{st.session_state['current_image_id']}:{confidence_threshold:.2f}"
+            )
+            if st.session_state["analysis_key"] != analysis_key:
+                st.session_state["analysis_key"] = analysis_key
+                st.session_state["analyzed_image"] = None
+                st.session_state["class_counts"] = {}
 
             # Placer le bouton en haut de la colonne
             if st.session_state["current_image"] is not None and result_container.button("🚀 Analyser l'image"):
@@ -128,7 +150,11 @@ Grâce à ces avancées, YOLOv8 est largement utilisé dans des applications com
 
                 with st.spinner("⏳ Analyse en cours..."):
                     try:
-                        results = st.session_state["model"](st.session_state["current_image"])
+                        results = st.session_state["model"](
+                            st.session_state["current_image"],
+                            conf=confidence_threshold,
+                            verbose=False,
+                        )
                         result_image = results[0].plot()
                         result_image_rgb = cv2.cvtColor(result_image, cv2.COLOR_BGR2RGB)
 
@@ -141,7 +167,8 @@ Grâce à ces avancées, YOLOv8 est largement utilisé dans des applications com
                         boxes = results[0].boxes
                         class_counts = {}
                         for box in boxes:
-                            class_name = results[0].names[int(box.cls)]
+                            class_id = int(box.cls.item())
+                            class_name = results[0].names[class_id]
                             class_counts[class_name] = class_counts.get(class_name, 0) + 1
 
                         st.session_state["class_counts"] = class_counts
@@ -158,6 +185,10 @@ Grâce à ces avancées, YOLOv8 est largement utilisé dans des applications com
 
                 if st.session_state["class_counts"]:
                     result_container.subheader("📊 Objets détectés :")
+                    result_container.metric(
+                        "Nombre total",
+                        sum(st.session_state["class_counts"].values()),
+                    )
                     for obj, count in sorted(st.session_state["class_counts"].items()):
                         result_container.write(f"✓ **{obj}**: {count}")
                 else:
@@ -181,3 +212,5 @@ Grâce à ces avancées, YOLOv8 est largement utilisé dans des applications com
 
 if __name__ == "__main__":
     main()
+
+page_footer()

@@ -1,173 +1,126 @@
 import streamlit as st
-from PIL import Image
-import os
-from config import PROJECT_ROOT
 
-# Configuration de la page
-st.set_page_config(
-    page_title="Mon Portfolio ML",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+from config import get_image_path
+from ui import configure_page, page_footer
 
-# Custom CSS for better visuals
-st.markdown("""
-<style>
-    .main {
-        padding-top: 2rem;
-    }
-    .stMetric {
-        background-color: #f0f2f6;
-        padding: 1rem;
-        border-radius: 0.5rem;
-    }
-    .project-card {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        border-radius: 1rem;
-        padding: 1.5rem;
-        margin: 1rem 0;
-        color: white;
-        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-    }
-    .explore-time {
-        font-weight: bold;
-        display: inline-block;
-        padding: 0.5rem 1rem;
-        border-radius: 0.5rem;
-        background-color: rgba(255, 255, 255, 0.2);
-    }
-</style>
-""", unsafe_allow_html=True)
 
-# Titre principal
-st.title("🎯 Portfolio ML - Projets Innovants")
+configure_page("Accueil", "🎯")
 
-# Description with better formatting
-st.markdown("""
-### Bienvenue! 👋
-Découvrez une collection de projets de machine learning et deep learning. Cliquez sur une carte pour explorer.
-
-#### Temps d'exploration estimés:
-- 🟢 **Fast** = 1-2 min pour explorer (fun et rapide!)
-- 🟠 **Medium** = 3-6 min (modèles plus complexes)
-- 🔴 **Long** = >10 min (projets avancés nécessitant concentration)
-""")
-# Liste de projets avec exploration time ajoutée
-projects = [
+PROJECTS = [
     {
-        "title": "Reconnaître des chiffres écrit",
-        "description": "Le fameux 'Hello world' du deep learning, la reconnaissance des chiffres manuscrits est un classique. Ici, j'intégre le modèle dans une application web.",
-        "image": "assets/images/mnist_p1.png",
-        "page": "project_1",
-        "explore_time": "Fast"
+        "title": "Reconnaissance de chiffres",
+        "description": "Dessinez un chiffre et observez le prétraitement ainsi que les prédictions d'un modèle MNIST.",
+        "image": "mnist_p1.png",
+        "page": "project_1.py",
+        "duration": "2 min",
+        "level": "Débutant",
+        "category": "Vision",
     },
     {
-        "title": "Ségrégation spontannée",
-        "description": "Dans les années 1970, Thomas Schelling, économiste américain, énonce qu'une préférence pour le choix de ses voisins sur un critère arbitraire conduit à une ségrégation totale bien que cette ségrégation ne corresponde pas aux préférences individuelles. En 2024, a-t-il toujours raison ?",
-        "image": "assets/images/parabole_p2.png",
-        "page": "project_2",
-        "explore_time": "Long"
+        "title": "Ségrégation de Schelling",
+        "description": "Modifiez les préférences et la densité pour explorer comment des choix individuels produisent des motifs collectifs.",
+        "image": "parabole_p2.png",
+        "page": "project_2.py",
+        "duration": "5 min",
+        "level": "Interactif",
+        "category": "Simulation",
     },
     {
-        "title": "Reconnaissance d'émotion",
-        "description": "Les ordinateurs sont-ils capables de comprendre nos émotions ? Non, mais ils peuvent les détecter",
-        "image": "assets/images/FER.png",
-        "page": "project_3",
-        "explore_time": "Medium"
+        "title": "Expressions faciales",
+        "description": "Comparez une expression neutre à une expression émotionnelle à partir de repères faciaux.",
+        "image": "FER.png",
+        "page": "project_3.py",
+        "duration": "4 min",
+        "level": "Intermédiaire",
+        "category": "Vision",
     },
     {
-        "title": "Analyse d'image avec YOLOv8",
-        "description": "Découvrez comment YOLOv8, un modèle de détection d'objets, peut être utilisé pour analyser des images en temps réel.",
-        "image": "assets/images/YOLO.png",
-        "page": "project_4",
-        "explore_time": "Fast"
+        "title": "Détection d'objets YOLO",
+        "description": "Téléversez une image, ajustez le seuil de confiance et explorez les objets détectés.",
+        "image": "YOLO.png",
+        "page": "project_4.py",
+        "duration": "2 min",
+        "level": "Débutant",
+        "category": "Vision",
     },
     {
-        "title": "Prédiction de Séries Temporelles",
-        "description": "Explorez la puissance de NeuralProphet pour prédire l'évolution de séries temporelles. Déposez vos données pour tester le modèle.",
-        "image": "assets/images/neural_prophet.png",
-        "page": "project_5",
-        "explore_time": "Fast"
-    }
+        "title": "Prévision de séries temporelles",
+        "description": "Générez une série ou importez vos données, puis entraînez NeuralProphet et exportez les prévisions.",
+        "image": "neural_prophet.png",
+        "page": "project_5.py",
+        "duration": "5 min",
+        "level": "Intermédiaire",
+        "category": "Prévision",
+    },
 ]
 
-# Fonction de génération des couleurs
-def get_color_label(explore_time):
-    if explore_time == "Fast":
-        return "🟢 Fast"
-    elif explore_time == "Medium":
-        return "🟠 Medium"
-    elif explore_time == "Long":
-        return "🔴 Long"
+st.title("Des idées de ML, à explorer")
+st.markdown(
+    "Un petit laboratoire de projets interactifs : dessinez, simulez, analysez "
+    "et comparez les résultats, avec une explication à chaque étape."
+)
 
-# Modification de la fonction project_card
-def project_card(title, description, image, page, explore_time):
-    """Display a project card with image, title, and description."""
-    with st.container():
-        col1, col2 = st.columns([1, 2])
-        with col1:
-            try:
-                # Use config paths for safer image loading
-                image_path = PROJECT_ROOT / image if not os.path.isabs(image) else image
-                if os.path.exists(image_path):
-                    img = Image.open(image_path)
-                    aspect_ratio = img.size[1] / img.size[0]
-                    standard_width = 300
-                    standard_height = int(standard_width * aspect_ratio)
-                    st.image(str(image_path), width=standard_width)
-                else:
-                    st.warning(f"⚠️ Image non trouvée: {image}")
-            except Exception as e:
-                st.error(f"❌ Erreur lors du chargement de l'image: {str(e)}")
+metric_columns = st.columns(3)
+metric_columns[0].metric("Projets", len(PROJECTS))
+metric_columns[1].metric("Thèmes", len({project["category"] for project in PROJECTS}))
+metric_columns[2].metric("Démo", "Interactive")
 
-        with col2:
-            # Ajouter l'indicateur de couleur à côté du titre
-            color_badge = get_color_label(explore_time)
-            st.subheader(f"{title}")
-            st.markdown(f"**{color_badge}**")
-            st.write(description)
-            if st.button("🚀 Explorer le projet", key=f"btn_{page}"):
-                st.switch_page(f"pages/{page}.py")
-        st.markdown("---")
+st.subheader("Choisissez une expérience")
+search_column, category_column = st.columns([2, 1])
+with search_column:
+    search_term = st.text_input(
+        "Rechercher un projet",
+        placeholder="Ex. image, simulation, prévision",
+        label_visibility="collapsed",
+    )
+with category_column:
+    categories = ["Tous les thèmes"] + sorted(
+        {project["category"] for project in PROJECTS}
+    )
+    selected_category = st.selectbox(
+        "Thème",
+        categories,
+        label_visibility="collapsed",
+    )
 
-# Affichage des projets
-for project in projects:
-    project_card(**project)
+filtered_projects = [
+    project
+    for project in PROJECTS
+    if (
+        selected_category == "Tous les thèmes"
+        or project["category"] == selected_category
+    )
+    and search_term.casefold()
+    in f"{project['title']} {project['description']}".casefold()
+]
 
-# Instructions pour la configuration des fichiers
-if not os.path.exists("pages"):
-    st.error("""
-    ❌ **Erreur de configuration**
-
-    Pour que ce portfolio fonctionne correctement, assurez-vous de :
-    1. ✓ Créer un dossier 'pages' dans le même répertoire que ce script
-    2. ✓ Créer les fichiers de projet :
-       - project_1.py
-       - project_2.py
-       - project_3.py
-       - project_4.py
-       - project_5.py
-    3. ✓ Les placer dans le dossier 'pages'
-    4. ✓ Vérifier que vos images sont bien dans le dossier 'assets/images'
-    """)
+if not filtered_projects:
+    st.info("Aucun projet ne correspond à cette recherche. Essayez un autre mot-clé.")
 else:
-    # Afficher les fichiers de projet manquants
-    required_files = [
-        "project_1.py", "project_2.py", "project_3.py",
-        "project_4.py", "project_5.py"
-    ]
-    missing_files = []
-    for file in required_files:
-        if not os.path.exists(f"pages/{file}"):
-            missing_files.append(file)
+    for start in range(0, len(filtered_projects), 2):
+        project_columns = st.columns(2)
+        for column, project in zip(project_columns, filtered_projects[start : start + 2]):
+            with column:
+                with st.container(border=True):
+                    image_path = get_image_path(project["image"])
+                    if image_path.is_file():
+                        try:
+                            st.image(str(image_path), use_column_width=True)
+                        except Exception:
+                            st.caption("Aperçu indisponible")
+                    else:
+                        st.caption("Aperçu indisponible")
+                    st.subheader(project["title"])
+                    st.write(project["description"])
+                    st.caption(
+                        f"{project['category']} · {project['level']} · "
+                        f"Environ {project['duration']}"
+                    )
+                    st.page_link(
+                        f"pages/{project['page']}",
+                        label="Explorer le projet",
+                        icon="➡️",
+                        use_container_width=True,
+                    )
 
-    if missing_files:
-        st.warning(f"⚠️ Fichiers manquants: {', '.join(missing_files)}")
-
-# Display footer with version info
-st.markdown("---")
-st.markdown("""
-<div style="text-align: center; color: gray; font-size: 0.9rem;">
-    <p>Portfolio ML © 2024 | Créé avec Streamlit</p>
-</div>
-""", unsafe_allow_html=True)
+page_footer()

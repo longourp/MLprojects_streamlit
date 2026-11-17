@@ -1,212 +1,249 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
-from neuralprophet import NeuralProphet
-import plotly.graph_objects as go
-from datetime import datetime, timedelta
+import hashlib
 import sys
 from pathlib import Path
 
-# Add parent directory to path for imports
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-st.set_page_config(page_title="Prédiction de Séries Temporelles", layout="wide")
+from timeseries_data import (
+    generate_data,
+    prepare_uploaded_data,
+    resample_series,
+)
+from ui import configure_page, page_footer
 
-# Paramètres pour la génération de données
-start_date = datetime(2024, 10, 10)
 
-def generate_data(num_days):
-    """Génère des données d'exportation avec tendance, saisonnalité et bruit"""
-    base_export = 1000
-    trend = 0.1
-    seasonality = 0.2
-    noise = 0.05
+configure_page("Prévision de séries temporelles", "📈")
 
-    dates = [start_date + timedelta(days=i) for i in range(num_days)]
-    exports = []
-    for date in dates:
-        t = (date - start_date).days
-        trend_component = trend * t
-        seasonal_component = seasonality * np.sin(2 * np.pi * t / 365)
-        noise_component = noise * np.random.randn()
-        export = base_export + trend_component + seasonal_component * base_export + noise_component * base_export
-        exports.append(max(0, int(export)))
 
-    return pd.DataFrame({'ds': dates, 'y': exports})
-
-def plot_timeseries(df):
-    """Affiche un graphique de la série temporelle"""
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=df['ds'], y=df['y'], mode='lines', name='Données', line=dict(color='#1f77b4')))
-    fig.update_layout(
-        title='📈 Série temporelle originale',
-        xaxis_title='Date',
-        yaxis_title='Valeur',
-        hovermode='x unified',
-        template='plotly_white'
-    )
-    st.plotly_chart(fig, use_container_width=True)
-
-def make_predictions(df, n_forecasts):
-    """Fait des prédictions avec NeuralProphet"""
+def make_predictions(dataframe, periods, frequency, epochs):
     try:
-        model = NeuralProphet()
-        with st.spinner("⏳ Entraînement du modèle..."):
-            model.fit(df, freq='D', epochs=100)
+        from neuralprophet import NeuralProphet
+    except Exception as error:
+        raise RuntimeError(
+            "NeuralProphet ne peut pas être chargé. Vérifiez les dépendances "
+            f"du modèle : {error}"
+        ) from error
 
-        future = model.make_future_dataframe(df, periods=n_forecasts)
-        with st.spinner("⏳ Génération des prédictions..."):
-            forecast = model.predict(future)
+    model = NeuralProphet()
+    model.fit(dataframe, freq=frequency, epochs=epochs)
+    future = model.make_future_dataframe(dataframe, periods=periods)
+    return model.predict(future)
 
-        return forecast, model
-    except Exception as e:
-        st.error(f"❌ Erreur lors de la prédiction: {str(e)}")
-        return None, None
 
-def plot_forecast(df, forecast):
-    """Affiche les prédictions par rapport aux données réelles"""
-    fig = go.Figure()
-
-    # Données réelles
-    fig.add_trace(go.Scatter(
-        x=df['ds'],
-        y=df['y'],
-        name='Données réelles',
-        mode='lines',
-        line=dict(color='#1f77b4', width=2)
-    ))
-
-    # Prédictions
-    fig.add_trace(go.Scatter(
-        x=forecast['ds'],
-        y=forecast['yhat1'],
-        name='Prédictions',
-        mode='lines',
-        line=dict(color='#ff7f0e', width=2, dash='dash')
-    ))
-
-    fig.update_layout(
-        title='📊 Prédictions vs Données réelles',
-        xaxis_title='Date',
-        yaxis_title='Valeur',
-        hovermode='x unified',
-        template='plotly_white',
-        height=500
+def plot_timeseries(dataframe, forecast=None, periods=0):
+    figure = go.Figure()
+    figure.add_trace(
+        go.Scatter(
+            x=dataframe["ds"],
+            y=dataframe["y"],
+            mode="lines",
+            name="Données observées",
+            line={"color": "#2563eb", "width": 2},
+        )
     )
-    st.plotly_chart(fig, use_container_width=True)
+    if forecast is not None:
+        future = forecast[["ds", "yhat1"]].tail(periods)
+        connector = pd.DataFrame(
+            {"ds": [dataframe["ds"].iloc[-1]], "yhat1": [dataframe["y"].iloc[-1]]}
+        )
+        future = pd.concat([connector, future], ignore_index=True)
+        figure.add_trace(
+            go.Scatter(
+                x=future["ds"],
+                y=future["yhat1"],
+                mode="lines+markers",
+                name="Prévision",
+                line={"color": "#f97316", "width": 2, "dash": "dash"},
+            )
+        )
+    figure.update_layout(
+        xaxis_title="Date",
+        yaxis_title="Valeur",
+        hovermode="x unified",
+        template="plotly_white",
+        height=440,
+        legend={"orientation": "h", "y": 1.08},
+        margin={"t": 40, "r": 20, "b": 30, "l": 20},
+    )
+    return figure
+
 
 def main():
-    st.title("📉 Prédiction de Séries Temporelles avec NeuralProphet")
+    st.title("Explorer et prévoir une série")
+    st.markdown(
+        "Utilisez l'exemple reproductible ou importez un CSV/XLSX. Les colonnes "
+        "sont normalisées et vérifiées avant l'entraînement."
+    )
 
-    st.markdown("""
-    Ce modèle utilise NeuralProphet, un modèle de deep learning basé sur les réseaux de neurones récurrents (RNN),
-    pour prédire l'évolution future d'une série temporelle.
-    """)
+    source = st.radio(
+        "Source des données",
+        ("Exemple", "Importer un fichier"),
+        horizontal=True,
+    )
+    dataframe = None
 
-    if 'export_data' not in st.session_state:
-        st.session_state['export_data'] = None
-    if 'generated_data' not in st.session_state:
-        st.session_state['generated_data'] = None
-
-    # Choix de la source des données
-    st.subheader("📁 Source des données")
-    data_option = st.radio("Choisissez une source de données", ("Utiliser des données générées", "Télécharger vos propres données"))
-
-    df = None
-
-    if data_option == "Télécharger vos propres données":
-        uploaded_file = st.file_uploader("Choisissez un fichier CSV ou XLSX", type=["csv", "xlsx"])
+    if source == "Exemple":
+        example_columns = st.columns(2)
+        num_days = example_columns[0].slider(
+            "Nombre de jours d'exemple",
+            180,
+            2000,
+            700,
+            step=20,
+        )
+        seed = example_columns[1].number_input(
+            "Graine de génération",
+            min_value=0,
+            max_value=999999,
+            value=42,
+        )
+        example_key = (num_days, int(seed))
+        if st.session_state.get("example_key") != example_key:
+            st.session_state.example_key = example_key
+            st.session_state.example_data = generate_data(num_days, int(seed))
+        dataframe = st.session_state.example_data
+    else:
+        uploaded_file = st.file_uploader(
+            "Fichier de données",
+            type=["csv", "xlsx"],
+            help="Choisissez un fichier tabulaire contenant une date et une valeur numérique.",
+        )
         if uploaded_file is not None:
             try:
-                # Charger le fichier selon son extension
-                if uploaded_file.name.endswith('.csv'):
-                    df = pd.read_csv(uploaded_file)
-                elif uploaded_file.name.endswith('.xlsx'):
-                    df = pd.read_excel(uploaded_file)
-
-                st.success("✓ Données chargées avec succès!")
-
-                # Sélection des colonnes
-                col1, col2 = st.columns(2)
-                with col1:
-                    date_col = st.selectbox("Sélectionnez la colonne de date", df.columns)
-                with col2:
-                    value_col = st.selectbox("Sélectionnez la colonne de valeurs", [col for col in df.columns if col != date_col])
-
-                df = df[[date_col, value_col]].rename(columns={date_col: 'ds', value_col: 'y'})
-                df['ds'] = pd.to_datetime(df['ds'])
-                df = df.sort_values('ds').reset_index(drop=True)
-                st.session_state['export_data'] = df
-            except Exception as e:
-                st.error(f"❌ Erreur lors du chargement du fichier : {str(e)}")
-
-    else:
-        # Génération de données synthétiques
-        st.info("💡 Données générées avec tendance, saisonnalité et bruit")
-        num_days = st.slider("Nombre de jours à générer", 100, 2000, 1400, step=100)
-
-        if st.session_state['generated_data'] is None or len(st.session_state['generated_data']) != num_days:
-            st.session_state['generated_data'] = generate_data(num_days)
-        df = st.session_state['generated_data']
-
-    # Affichage des données
-    if df is not None:
-        st.subheader("📊 Aperçu des données")
-        col1, col2 = st.columns([2, 1])
-        with col1:
-            st.dataframe(df.head(10), use_container_width=True)
-        with col2:
-            st.metric("Nombre d'observations", len(df))
-            st.metric("Plage de dates", f"{df['ds'].min().date()} à {df['ds'].max().date()}")
-
-        plot_timeseries(df)
-
-        # Prédictions
-        st.subheader("🔮 Configuration des prédictions")
-        col1, col2 = st.columns(2)
-
-        with col1:
-            max_forecasts = max(7, min(1100, len(df)))
-            n_forecasts = st.slider(
-                "Nombre de jours à prédire",
-                7,
-                max_forecasts,
-                min(100, max_forecasts),
-            )
-
-        with col2:
-            if st.button("🚀 Faire les prédictions", use_container_width=True):
-                forecast, model = make_predictions(df, n_forecasts)
-
-                if forecast is not None:
-                    st.success("✓ Prédictions calculées avec succès!")
-                    plot_forecast(df, forecast)
-
-                    # Statistiques
-                    st.subheader("📈 Statistiques des prédictions")
-                    col1, col2, col3 = st.columns(3)
-
-                    pred_values = forecast['yhat1']
-                    col1.metric("Valeur moyenne prédite", f"{pred_values.mean():.2f}")
-                    col2.metric("Valeur maximale prédite", f"{pred_values.max():.2f}")
-                    col3.metric("Valeur minimale prédite", f"{pred_values.min():.2f}")
-
-                    # Option de téléchargement
-                    st.subheader("💾 Télécharger les résultats")
-                    csv = forecast[['ds', 'yhat1']].to_csv(index=False)
-                    st.download_button(
-                        label="📥 Télécharger les prédictions (CSV)",
-                        data=csv,
-                        file_name="predictions.csv",
-                        mime="text/csv",
-                        key='download-csv'
+                raw_data = (
+                    pd.read_csv(uploaded_file)
+                    if uploaded_file.name.lower().endswith(".csv")
+                    else pd.read_excel(uploaded_file)
+                )
+                if len(raw_data.columns) < 2:
+                    st.error("Le fichier doit contenir au moins deux colonnes.")
+                else:
+                    date_column = st.selectbox("Colonne de dates", raw_data.columns)
+                    value_columns = [
+                        column for column in raw_data.columns if column != date_column
+                    ]
+                    value_column = st.selectbox("Colonne de valeurs", value_columns)
+                    (
+                        dataframe,
+                        invalid_rows,
+                        duplicate_count,
+                    ) = prepare_uploaded_data(
+                        raw_data,
+                        date_column,
+                        value_column,
                     )
+                    if invalid_rows:
+                        st.warning(
+                            f"{invalid_rows} ligne(s) invalide(s) ont été ignorées."
+                        )
+                    if duplicate_count:
+                        st.info(
+                            f"{duplicate_count} date(s) en double ont été regroupées "
+                            "par moyenne."
+                        )
+            except ValueError as error:
+                st.error(str(error))
+            except Exception as error:
+                st.error(f"Impossible de lire ce fichier : {error}")
 
-                    # Afficher les prédictions détaillées
-                    with st.expander("📋 Voir toutes les prédictions"):
-                        st.dataframe(forecast[['ds', 'yhat1']].tail(n_forecasts), use_container_width=True)
+    if dataframe is None:
+        if source == "Importer un fichier":
+            st.info("Importez un fichier et sélectionnez ses colonnes pour continuer.")
+        page_footer()
+        return
+
+    st.subheader("Fréquence de la série")
+    frequency_options = {
+        "Quotidienne": "D",
+        "Hebdomadaire": "W",
+        "Mensuelle": "MS",
+    }
+    frequency_label = st.selectbox(
+        "Fréquence cible",
+        list(frequency_options),
+        help="Les valeurs sont regroupées par moyenne à la fréquence choisie.",
+    )
+    try:
+        dataframe = resample_series(dataframe, frequency_options[frequency_label])
+    except ValueError as error:
+        st.warning(str(error))
+        page_footer()
+        return
+
+    st.subheader("Aperçu des données")
+    summary_columns = st.columns(3)
+    summary_columns[0].metric("Observations", len(dataframe))
+    summary_columns[1].metric("Début", dataframe["ds"].min().strftime("%Y-%m-%d"))
+    summary_columns[2].metric("Fin", dataframe["ds"].max().strftime("%Y-%m-%d"))
+    st.dataframe(dataframe.head(8), use_container_width=True, hide_index=True)
+    st.plotly_chart(plot_timeseries(dataframe), use_container_width=True)
+
+    st.subheader("Paramètres de prévision")
+    controls = st.columns(2)
+    maximum_periods = {
+        "Quotidienne": 365,
+        "Hebdomadaire": 104,
+        "Mensuelle": 36,
+    }[frequency_label]
+    periods = controls[0].slider(
+        "Périodes à prévoir",
+        7,
+        maximum_periods,
+        7 + (min(60, maximum_periods) - 7) // 7 * 7,
+        step=7,
+    )
+    epochs = controls[1].slider("Cycles d'entraînement", 10, 200, 50, step=10)
+
+    data_hash = hashlib.sha256(
+        pd.util.hash_pandas_object(dataframe, index=True).values.tobytes()
+    ).hexdigest()
+    forecast_key = (
+        data_hash,
+        frequency_options[frequency_label],
+        periods,
+        epochs,
+    )
+    if st.session_state.get("forecast_key") != forecast_key:
+        st.session_state.forecast_key = forecast_key
+        st.session_state.forecast = None
+
+    if st.button("Calculer la prévision", type="primary"):
+        try:
+            with st.spinner("Entraînement et calcul en cours…"):
+                st.session_state.forecast = make_predictions(
+                    dataframe,
+                    periods,
+                    frequency_options[frequency_label],
+                    epochs,
+                )
+        except Exception as error:
+            st.session_state.forecast = None
+            st.error(f"Le calcul a échoué : {error}")
+
+    forecast = st.session_state.get("forecast")
+    if forecast is not None:
+        future = forecast[["ds", "yhat1"]].tail(periods).copy()
+        st.subheader("Résultats")
+        st.plotly_chart(
+            plot_timeseries(dataframe, forecast, periods),
+            use_container_width=True,
+        )
+        st.dataframe(future, use_container_width=True, hide_index=True)
+        st.download_button(
+            "Télécharger les prévisions en CSV",
+            data=future.to_csv(index=False).encode("utf-8"),
+            file_name="previsions.csv",
+            mime="text/csv",
+        )
     else:
-        st.info("👆 Chargez ou générez des données pour commencer")
+        st.caption("Aucune prévision calculée pour ces paramètres.")
+
+    page_footer()
+
 
 if __name__ == "__main__":
     main()
